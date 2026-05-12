@@ -26,11 +26,12 @@ HEIGHT = ROWS * CELL_SIZE + 120
 # ─── ANIMATION DELAYS ─────────────────────────────────────────────────────────
 BFS_DELAY   = 0.03
 DFS_DELAY   = 0.03
-IDS_DELAY   = 0.0001  # Very fast for IDS
+IDS_DELAY   = 0.001
 ASTAR_DELAY = 0.03
 
-# ─── PAUSE STATE — shared across all algorithms ───────────────────────────────
-paused = [False]   # list so it's mutable inside functions
+speed     = [0.03]
+IDS_speed = [0.001]
+paused    = [False]   # Toggle pause with SPACE key
 
 # ─── COLORS ───────────────────────────────────────────────────────────────────
 WHITE      = (255, 255, 255)
@@ -44,46 +45,77 @@ DARK       = (20,  20,  20)
 INFO_BG    = (30,  30,  45)
 TEXT_COLOR = (240, 240, 240)
 DIM_TEXT   = (150, 150, 150)
-PAUSE_CLR  = (255, 100, 100)   # Red color for PAUSED text
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# EVENT HANDLER — handles quit and SPACE pause/resume
-# ──────────────────────────────────────────────────────────────────────────────
-def handle_events():
-    """Handle quit and SPACE key for pause/resume."""
+def handle_events(is_ids=False):
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
             pygame.quit(); exit()
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_SPACE:
-                paused[0] = not paused[0]   # Toggle pause
+                paused[0] = not paused[0]   # Toggle pause/resume
+            if event.key == pygame.K_UP:
+                if is_ids:
+                    IDS_speed[0] = min(IDS_speed[0] + 0.005, 0.1)
+                else:
+                    speed[0] = min(speed[0] + 0.01, 0.2)
+            if event.key == pygame.K_DOWN:
+                if is_ids:
+                    IDS_speed[0] = max(IDS_speed[0] - 0.0005, 0.0)
+                else:
+                    speed[0] = max(speed[0] - 0.01, 0.0)
 
 
-def wait_if_paused(screen, grid, visited, path, start, goal, algo_name, nodes, backtracks):
-    """If paused, keep showing current state until SPACE is pressed again."""
+def wait_if_paused(screen, grid, shown, start, goal, algo_name, nodes, backtracks):
+    """Freeze animation while paused. Show PAUSED text until SPACE pressed again."""
     while paused[0]:
-        # Redraw with PAUSED label
-        draw_grid(screen, grid, visited, path, start, goal,
-                  algo_name, nodes, backtracks, is_paused=True)
+        screen.fill(DARK)
+        path_set = set()
+        for r in range(ROWS):
+            for c in range(COLS):
+                x = c * CELL_SIZE
+                y = r * CELL_SIZE
+                if (r, c) == start:       color = RED
+                elif (r, c) == goal:      color = YELLOW
+                elif (r, c) in shown:     color = BLUE
+                elif grid[r][c] == 1:     color = BLACK
+                else:                     color = WHITE
+                pygame.draw.rect(screen, color, (x, y, CELL_SIZE, CELL_SIZE))
+                pygame.draw.rect(screen, GRAY,  (x, y, CELL_SIZE, CELL_SIZE), 1)
+
+        bar_y = ROWS * CELL_SIZE
+        pygame.draw.rect(screen, INFO_BG, (0, bar_y, WIDTH, 120))
+        pygame.draw.line(screen, GRAY, (0, bar_y), (WIDTH, bar_y), 1)
+
+        font_big  = pygame.font.SysFont("Arial", 26, bold=True)
+        font_info = pygame.font.SysFont("Arial", 17)
+
+        screen.blit(font_big.render(f"⏸ PAUSED: {algo_name}  — Press SPACE to Resume", True, (255, 100, 100)),
+                    (10, bar_y + 8))
+        screen.blit(font_info.render(f"Nodes Explored: {nodes}   |   Backtracks: {backtracks}", True, TEXT_COLOR),
+                    (10, bar_y + 42))
+        pygame.display.flip()
+
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 pygame.quit(); exit()
-            if event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_SPACE:
-                    paused[0] = False   # Resume
-        pygame.time.wait(50)   # Small wait to avoid CPU overuse while paused
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE:
+                paused[0] = False
+        pygame.time.wait(50)
+
+
+def speed_label(is_ids=False):
+    d = IDS_speed[0] if is_ids else speed[0]
+    if d == 0:        return "MAX"
+    elif d <= 0.01:   return "FAST"
+    elif d <= 0.03:   return "NORMAL"
+    else:             return "SLOW"
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# MAZE GENERATION using Recursive Backtracking
+# MAZE GENERATION
 # ──────────────────────────────────────────────────────────────────────────────
 def generate_maze(rows, cols):
-    """
-    Generate maze using recursive backtracking.
-    Returns 2D grid: 1 = wall, 0 = open path.
-    Carves from center so paths spread in all directions (no easy shortcuts).
-    """
     grid = [[1] * cols for _ in range(rows)]
 
     def carve(r, c):
@@ -99,123 +131,9 @@ def generate_maze(rows, cols):
     start_r = (rows // 2 // 2) * 2 + 1
     start_c = (cols // 2 // 2) * 2 + 1
     carve(start_r, start_c)
-
     grid[1][1] = 0
     grid[rows - 2][cols - 2] = 0
     return grid
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# DRAW FUNCTION
-# ──────────────────────────────────────────────────────────────────────────────
-def draw_grid(screen, grid, visited, path, start, goal,
-              algo_name, nodes_explored, backtracks, is_paused=False):
-    screen.fill(DARK)
-
-    path_set = set(path)
-
-    for r in range(ROWS):
-        for c in range(COLS):
-            x = c * CELL_SIZE
-            y = r * CELL_SIZE
-            if (r, c) == start:
-                color = RED
-            elif (r, c) == goal:
-                color = YELLOW
-            elif (r, c) in path_set:
-                color = GREEN
-            elif (r, c) in visited:
-                color = BLUE
-            elif grid[r][c] == 1:
-                color = BLACK
-            else:
-                color = WHITE
-            pygame.draw.rect(screen, color, (x, y, CELL_SIZE, CELL_SIZE))
-            pygame.draw.rect(screen, GRAY,  (x, y, CELL_SIZE, CELL_SIZE), 1)
-
-    bar_y = ROWS * CELL_SIZE
-    pygame.draw.rect(screen, INFO_BG, (0, bar_y, WIDTH, 120))
-    pygame.draw.line(screen, GRAY, (0, bar_y), (WIDTH, bar_y), 1)
-
-    font_big  = pygame.font.SysFont("Arial", 26, bold=True)
-    font_info = pygame.font.SysFont("Arial", 17)
-
-    # Show PAUSED or Running in algo name line
-    if is_paused:
-        screen.blit(font_big.render(f"⏸ PAUSED: {algo_name}  — Press SPACE to Resume", True, PAUSE_CLR),
-                    (10, bar_y + 8))
-    else:
-        screen.blit(font_big.render(f"Running: {algo_name}", True, YELLOW),
-                    (10, bar_y + 8))
-
-    line1 = f"Nodes Explored: {nodes_explored}   |   Backtracks: {backtracks}"
-    screen.blit(font_info.render(line1, True, TEXT_COLOR), (10, bar_y + 42))
-
-    line2 = "SPACE = Pause / Resume   |   RED=Start  YELLOW=Goal  BLUE=Explored  GREEN=Path  BLACK=Wall"
-    screen.blit(font_info.render(line2, True, DIM_TEXT), (10, bar_y + 66))
-
-    pygame.display.flip()
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# PAUSE SCREEN — waits for SPACE key after each algorithm finishes
-# ──────────────────────────────────────────────────────────────────────────────
-def pause_screen(screen, grid, visited, path, start, goal, algo_name, result):
-    """Show final state + stats. Wait for SPACE to continue."""
-    path_set = set(path)
-    screen.fill(DARK)
-
-    for r in range(ROWS):
-        for c in range(COLS):
-            x = c * CELL_SIZE
-            y = r * CELL_SIZE
-            if (r, c) == start:
-                color = RED
-            elif (r, c) == goal:
-                color = YELLOW
-            elif (r, c) in path_set:
-                color = GREEN
-            elif (r, c) in visited:
-                color = BLUE
-            elif grid[r][c] == 1:
-                color = BLACK
-            else:
-                color = WHITE
-            pygame.draw.rect(screen, color, (x, y, CELL_SIZE, CELL_SIZE))
-            pygame.draw.rect(screen, GRAY,  (x, y, CELL_SIZE, CELL_SIZE), 1)
-
-    bar_y = ROWS * CELL_SIZE
-    pygame.draw.rect(screen, INFO_BG, (0, bar_y, WIDTH, 120))
-    pygame.draw.line(screen, GRAY, (0, bar_y), (WIDTH, bar_y), 1)
-
-    font_big  = pygame.font.SysFont("Arial", 20, bold=True)
-    font_info = pygame.font.SysFont("Arial", 16)
-    font_hint = pygame.font.SysFont("Arial", 15)
-
-    screen.blit(font_big.render(f"{algo_name}  DONE  —  Press SPACE for next algorithm", True, GREEN),
-                (10, bar_y + 6))
-
-    cost = result['cost'] if result['found'] else "N/A"
-    stats = (f"Nodes Explored: {result['nodes']}   |   "
-             f"Path Cost: {cost}   |   "
-             f"Backtracks: {result['backtracks']}   |   "
-             f"Time: {result['time']*1000:.4f}ms   |   "
-             f"Found: {'YES' if result['found'] else 'NO'}")
-    screen.blit(font_info.render(stats, True, YELLOW), (10, bar_y + 38))
-    screen.blit(font_hint.render("Take screenshot now, then press SPACE to continue.", True, DIM_TEXT),
-                (10, bar_y + 66))
-
-    pygame.display.flip()
-
-    # Reset pause state and wait for SPACE
-    paused[0] = False
-    waiting = True
-    while waiting:
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                pygame.quit(); exit()
-            if event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE:
-                waiting = False
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -242,55 +160,203 @@ def reconstruct_path(came_from, start, goal):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# PURE ALGORITHM RUNNERS — no pygame, just computation
-# These give accurate timing
+# DRAW FUNCTIONS
 # ──────────────────────────────────────────────────────────────────────────────
-def pure_bfs(grid, start, goal):
-    """Run BFS without any drawing — pure computation for accurate timing."""
-    queue        = deque([start])
-    visited_set  = set([start])
-    visited_list = [start]        # Ordered list for correct animation
-    came_from    = {start: None}
+def draw_grid(screen, grid, visited, path, start, goal,
+              algo_name, nodes_explored, backtracks):
+    screen.fill(DARK)
+    path_set = set(path)
+
+    for r in range(ROWS):
+        for c in range(COLS):
+            x = c * CELL_SIZE
+            y = r * CELL_SIZE
+            if (r, c) == start:        color = RED
+            elif (r, c) == goal:       color = YELLOW
+            elif (r, c) in path_set:   color = GREEN
+            elif (r, c) in visited:    color = BLUE
+            elif grid[r][c] == 1:      color = BLACK
+            else:                      color = WHITE
+            pygame.draw.rect(screen, color, (x, y, CELL_SIZE, CELL_SIZE))
+            pygame.draw.rect(screen, GRAY,  (x, y, CELL_SIZE, CELL_SIZE), 1)
+
+    bar_y = ROWS * CELL_SIZE
+    pygame.draw.rect(screen, INFO_BG, (0, bar_y, WIDTH, 120))
+    pygame.draw.line(screen, GRAY, (0, bar_y), (WIDTH, bar_y), 1)
+
+    font_big  = pygame.font.SysFont("Arial", 26, bold=True)
+    font_info = pygame.font.SysFont("Arial", 17)
+
+    screen.blit(font_big.render(f"Running: {algo_name}", True, YELLOW), (10, bar_y + 8))
+    screen.blit(font_info.render(f"Nodes Explored: {nodes_explored}   |   Backtracks: {backtracks}", True, TEXT_COLOR), (10, bar_y + 42))
+    screen.blit(font_info.render("SPACE=Pause  UP=Slower  DOWN=Faster  |  RED=Start  YELLOW=Goal  BLUE=Explored  GREEN=Path", True, DIM_TEXT), (10, bar_y + 66))
+    pygame.display.flip()
+
+
+def draw_astar(screen, grid, visited, path, start, goal,
+               nodes_explored, backtracks, current, g, h, f):
+    screen.fill(DARK)
+    path_set = set(path)
+
+    for r in range(ROWS):
+        for c in range(COLS):
+            x = c * CELL_SIZE
+            y = r * CELL_SIZE
+            if (r, c) == start:        color = RED
+            elif (r, c) == goal:       color = YELLOW
+            elif (r, c) in path_set:   color = GREEN
+            elif (r, c) in visited:    color = BLUE
+            elif grid[r][c] == 1:      color = BLACK
+            else:                      color = WHITE
+            pygame.draw.rect(screen, color, (x, y, CELL_SIZE, CELL_SIZE))
+            pygame.draw.rect(screen, GRAY,  (x, y, CELL_SIZE, CELL_SIZE), 1)
+
+    bar_y = ROWS * CELL_SIZE
+    pygame.draw.rect(screen, INFO_BG, (0, bar_y, WIDTH, 120))
+    pygame.draw.line(screen, GRAY, (0, bar_y), (WIDTH, bar_y), 1)
+
+    font_big   = pygame.font.SysFont("Arial", 22, bold=True)
+    font_info  = pygame.font.SysFont("Arial", 16)
+    font_small = pygame.font.SysFont("Arial", 15)
+
+    screen.blit(font_big.render("Running: A*  (Priority Queue + Manhattan Heuristic)", True, YELLOW), (10, bar_y + 6))
+    screen.blit(font_info.render(f"Nodes Explored: {nodes_explored}   |   Backtracks: {backtracks}", True, TEXT_COLOR), (10, bar_y + 34))
+
+    gx = 10
+    screen.blit(font_small.render(f"g(n)={g} (steps taken)   h(n)={h} (Manhattan dist)   f(n)={f} (g+h total)", True, (150, 255, 150)), (gx, bar_y + 58))
+    pygame.display.flip()
+
+
+def pause_screen(screen, grid, visited, path, start, goal, algo_name, result):
+    path_set = set(path)
+    screen.fill(DARK)
+
+    for r in range(ROWS):
+        for c in range(COLS):
+            x = c * CELL_SIZE
+            y = r * CELL_SIZE
+            if (r, c) == start:        color = RED
+            elif (r, c) == goal:       color = YELLOW
+            elif (r, c) in path_set:   color = GREEN
+            elif (r, c) in visited:    color = BLUE
+            elif grid[r][c] == 1:      color = BLACK
+            else:                      color = WHITE
+            pygame.draw.rect(screen, color, (x, y, CELL_SIZE, CELL_SIZE))
+            pygame.draw.rect(screen, GRAY,  (x, y, CELL_SIZE, CELL_SIZE), 1)
+
+    bar_y = ROWS * CELL_SIZE
+    pygame.draw.rect(screen, INFO_BG, (0, bar_y, WIDTH, 120))
+    pygame.draw.line(screen, GRAY, (0, bar_y), (WIDTH, bar_y), 1)
+
+    font_big  = pygame.font.SysFont("Arial", 20, bold=True)
+    font_info = pygame.font.SysFont("Arial", 16)
+    font_hint = pygame.font.SysFont("Arial", 15)
+
+    screen.blit(font_big.render(f"{algo_name}  DONE", True, GREEN), (10, bar_y + 6))
+
+    cost  = result['cost'] if result['found'] else "N/A"
+    stats = (f"Nodes Explored: {result['nodes']}   |   Path Cost: {cost}   |   "
+             f"Backtracks: {result['backtracks']}   |   Time: {result['time']*1000:.4f}ms   |   "
+             f"Found: {'YES' if result['found'] else 'NO'}")
+    screen.blit(font_info.render(stats, True, YELLOW), (10, bar_y + 38))
+    screen.blit(font_hint.render("SPACE = Next Algorithm   |   R = Restart this algorithm again", True, DIM_TEXT), (10, bar_y + 66))
+    pygame.display.flip()
+
+    waiting = True
+    restart = False
+    while waiting:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit(); exit()
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_SPACE:
+                    waiting = False
+                if event.key == pygame.K_r:
+                    restart = True
+                    waiting = False
+    return restart  # True = restart this algo, False = continue to next
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# ALGORITHM 1: BFS
+# Compute first (pure time) → then animate
+# ──────────────────────────────────────────────────────────────────────────────
+def bfs(screen, grid, start, goal):
+    # ── STEP 1: Pure computation — no drawing, accurate time ──────────────
+    queue      = deque([start])
+    visited_s  = set([start])
+    visited_l  = [start]          # ordered list for animation
+    came_from  = {start: None}
     nodes = 0
     backtracks = 0
+    bt_per_node = [0]             # backtrack count at each node step
+
     t0 = time.perf_counter()
     while queue:
         current = queue.popleft()
-        nodes += 1
+        nodes  += 1
         has_new = False
         for nb in get_neighbors(grid, current[0], current[1]):
-            if nb not in visited_set:
-                visited_set.add(nb)
-                visited_list.append(nb)
+            if nb not in visited_s:
+                visited_s.add(nb)
+                visited_l.append(nb)
                 came_from[nb] = current
                 queue.append(nb)
                 has_new = True
         if not has_new:
             backtracks += 1
+        bt_per_node.append(backtracks)
         if current == goal:
-            path = reconstruct_path(came_from, start, goal)
-            return path, nodes, backtracks, time.perf_counter() - t0, visited_list
-    return None, nodes, backtracks, time.perf_counter() - t0, visited_list
+            break
+    algo_time = time.perf_counter() - t0
+
+    path = reconstruct_path(came_from, start, goal) if goal in came_from else []
+
+    # ── STEP 2: Animate in correct order ──────────────────────────────────
+    shown = set()
+    for i, node in enumerate(visited_l):
+        handle_events()
+        cur_bt = bt_per_node[i] if i < len(bt_per_node) else backtracks
+        wait_if_paused(screen, grid, shown, start, goal, "BFS  (Queue - FIFO)", i, cur_bt)
+        shown.add(node)
+        draw_grid(screen, grid, shown, [], start, goal,
+                  "BFS  (Queue - FIFO)", i + 1, cur_bt)
+        time.sleep(speed[0])
+        if node == goal:
+            break
+
+    draw_grid(screen, grid, shown, path, start, goal,
+              "BFS  (Queue - FIFO)", nodes, backtracks)
+
+    return {"nodes": nodes, "cost": len(path) - 1 if path else 0,
+            "time": algo_time, "found": bool(path),
+            "path": path, "backtracks": backtracks, "visited": shown}
 
 
-def pure_dfs(grid, start, goal, max_depth=500):
-    """Run DFS without any drawing — pure computation for accurate timing."""
-    stack        = [start]
-    visited_set  = set()
-    visited_list = []             # Ordered list for correct animation
-    came_from    = {start: None}
+# ──────────────────────────────────────────────────────────────────────────────
+# ALGORITHM 2: DFS
+# Compute first (pure time) → then animate
+# ──────────────────────────────────────────────────────────────────────────────
+def dfs(screen, grid, start, goal):
+    # ── STEP 1: Pure computation ───────────────────────────────────────────
+    stack     = [start]
+    visited_s = set()
+    visited_l = []                # ordered list for animation
+    came_from = {start: None}
     nodes = 0
     backtracks = 0
+    bt_per_node = []             # backtrack count at each node step
+
     t0 = time.perf_counter()
     while stack:
         current = stack.pop()
-        if current in visited_set:
+        if current in visited_s:
             continue
-        visited_set.add(current)
-        visited_list.append(current)
+        visited_s.add(current)
+        visited_l.append(current)
         nodes += 1
         unvisited = [nb for nb in get_neighbors(grid, current[0], current[1])
-                     if nb not in visited_set]
+                     if nb not in visited_s]
         if not unvisited:
             backtracks += 1
         else:
@@ -298,39 +364,75 @@ def pure_dfs(grid, start, goal, max_depth=500):
                 if nb not in came_from:
                     came_from[nb] = current
                 stack.append(nb)
+        bt_per_node.append(backtracks)
         if current == goal:
-            path = reconstruct_path(came_from, start, goal)
-            return path, nodes, backtracks, time.perf_counter() - t0, visited_list
-    return None, nodes, backtracks, time.perf_counter() - t0, visited_list
+            break
+    algo_time = time.perf_counter() - t0
+
+    path = reconstruct_path(came_from, start, goal) if goal in came_from else []
+
+    # ── STEP 2: Animate in correct order ──────────────────────────────────
+    shown = set()
+    for i, node in enumerate(visited_l):
+        handle_events()
+        cur_bt = bt_per_node[i] if i < len(bt_per_node) else backtracks
+        wait_if_paused(screen, grid, shown, start, goal, "DFS  (Stack - LIFO)", i, cur_bt)
+        shown.add(node)
+        draw_grid(screen, grid, shown, [], start, goal,
+                  "DFS  (Stack - LIFO)", i + 1, cur_bt)
+        time.sleep(speed[0])
+        if node == goal:
+            break
+
+    draw_grid(screen, grid, shown, path, start, goal,
+              "DFS  (Stack - LIFO)", nodes, backtracks)
+
+    return {"nodes": nodes, "cost": len(path) - 1 if path else 0,
+            "time": algo_time, "found": bool(path),
+            "path": path, "backtracks": backtracks, "visited": shown}
 
 
-def pure_ids(grid, start, goal):
-    """Run IDS without any drawing — pure computation for accurate timing."""
-    total_nodes  = 0
-    backtracks   = 0
-    t0           = time.perf_counter()
-    all_visited_set  = set()
-    all_visited_list = []         # Ordered list for correct animation
-    all_came_from    = {start: None}
+# ──────────────────────────────────────────────────────────────────────────────
+# ALGORITHM 3: IDS
+# Compute first (pure time) → then animate
+# ──────────────────────────────────────────────────────────────────────────────
+def ids(screen, grid, start, goal):
+    # ── STEP 1: Pure computation ───────────────────────────────────────────
+    total_nodes   = 0
+    backtracks    = 0
+    all_visited_s = set()
+    all_visited_l = []            # ordered list for animation
+    all_came_from = {start: None}
+    found_path    = []
+    found_depth   = 0
+
+    t0 = time.perf_counter()
     for depth_limit in range(0, 300):
         stack     = [(start, 0)]
         visited   = set()
         came_from = {start: None}
+        found     = False
+
         if depth_limit > 0:
             backtracks += 1
+
         while stack:
             current, depth = stack.pop()
             if current in visited:
                 continue
             visited.add(current)
-            if current not in all_visited_set:
-                all_visited_set.add(current)
-                all_visited_list.append(current)
+            if current not in all_visited_s:
+                all_visited_s.add(current)
+                all_visited_l.append(current)
             all_came_from[current] = came_from.get(current)
             total_nodes += 1
+
             if current == goal:
-                path = reconstruct_path(came_from, start, goal)
-                return path, total_nodes, backtracks, time.perf_counter() - t0, all_visited_list
+                found_path  = reconstruct_path(came_from, start, goal)
+                found_depth = depth_limit
+                found       = True
+                break
+
             if depth < depth_limit:
                 for nb in get_neighbors(grid, current[0], current[1]):
                     if nb not in visited:
@@ -338,29 +440,65 @@ def pure_ids(grid, start, goal):
                             came_from[nb] = current
                             all_came_from[nb] = current
                         stack.append((nb, depth + 1))
-    return None, total_nodes, backtracks, time.perf_counter() - t0, all_visited_list
+
+        if found:
+            break
+    algo_time = time.perf_counter() - t0
+
+    # ── STEP 2: Animate in correct order ──────────────────────────────────
+    shown = set()
+    unique_count = len(all_visited_l)
+    for i, node in enumerate(all_visited_l):
+        handle_events()
+        # Scale both nodes and backtracks proportionally during animation
+        progress     = i / max(unique_count, 1)
+        approx_nodes = int(progress * total_nodes)
+        approx_bt    = int(progress * backtracks)
+        wait_if_paused(screen, grid, shown, start, goal, f"IDS  (depth limit = {found_depth})", approx_nodes, approx_bt)
+        shown.add(node)
+        if i % 5 == 0:
+            draw_grid(screen, grid, shown, [], start, goal,
+                      f"IDS  (depth limit = {found_depth})", approx_nodes, approx_bt)
+            pygame.time.wait(100)
+
+    draw_grid(screen, grid, shown, found_path, start, goal,
+              f"IDS  (depth limit = {found_depth})", total_nodes, backtracks)
+
+    return {"nodes": total_nodes, "cost": len(found_path) - 1 if found_path else 0,
+            "time": algo_time, "found": bool(found_path),
+            "path": found_path, "backtracks": backtracks, "visited": shown}
 
 
-def pure_astar(grid, start, goal):
-    """Run A* without any drawing — pure computation for accurate timing."""
-    heap         = [(manhattan(start, goal), 0, start)]
-    visited_set  = set()
-    visited_list = []             # Ordered list for correct animation
-    came_from    = {start: None}
-    g_cost       = {start: 0}
+# ──────────────────────────────────────────────────────────────────────────────
+# ALGORITHM 4: A*
+# Compute first (pure time) → then animate with g,h,f display
+# ──────────────────────────────────────────────────────────────────────────────
+def manhattan(a, b):
+    return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+
+def astar(screen, grid, start, goal):
+    # ── STEP 1: Pure computation ───────────────────────────────────────────
+    heap       = [(manhattan(start, goal), 0, start)]
+    visited_s  = set()
+    visited_l  = []               # ordered list for animation
+    came_from  = {start: None}
+    g_cost     = {start: 0}
     nodes = 0
     backtracks = 0
+    bt_per_node = []             # backtrack count at each node step
+
     t0 = time.perf_counter()
     while heap:
         f, g, current = heapq.heappop(heap)
-        if current in visited_set:
+        if current in visited_s:
             continue
-        visited_set.add(current)
-        visited_list.append(current)
+        visited_s.add(current)
+        visited_l.append((current, g))
         nodes += 1
         added = False
         for nb in get_neighbors(grid, current[0], current[1]):
-            if nb not in visited_set:
+            if nb not in visited_s:
                 new_g = g + 1
                 if nb not in g_cost or new_g < g_cost[nb]:
                     g_cost[nb] = new_g
@@ -369,97 +507,35 @@ def pure_astar(grid, start, goal):
                     added = True
         if not added:
             backtracks += 1
+        bt_per_node.append(backtracks)
         if current == goal:
-            path = reconstruct_path(came_from, start, goal)
-            return path, nodes, backtracks, time.perf_counter() - t0, visited_list
-    return None, nodes, backtracks, time.perf_counter() - t0, visited_list
+            break
+    algo_time = time.perf_counter() - t0
 
+    path = reconstruct_path(came_from, start, goal) if goal in came_from else []
 
-# ──────────────────────────────────────────────────────────────────────────────
-# ANIMATE — replays the solution path visually after algorithm finishes
-# ──────────────────────────────────────────────────────────────────────────────
-def animate(screen, grid, visited_list, path, start, goal, algo_name, nodes, backtracks, delay):
-    """Animate the exploration by replaying visited nodes in correct order."""
-    shown     = set()
-    total     = len(visited_list)
-    path_set  = set(path) if path else set()
-
-    for i, node in enumerate(visited_list):
+    # ── STEP 2: Animate in correct order with g,h,f display ───────────────
+    shown = set()
+    for i, (node, g) in enumerate(visited_l):
         handle_events()
-        wait_if_paused(screen, grid, shown, [], start, goal,
-                       algo_name, i + 1, backtracks)
+        cur_bt = bt_per_node[i] if i < len(bt_per_node) else backtracks
+        wait_if_paused(screen, grid, shown, start, goal, "A*  (Priority Queue + Manhattan)", i, cur_bt)
         shown.add(node)
+        h     = manhattan(node, goal)
+        f_val = g + h
+        draw_astar(screen, grid, shown, [], start, goal,
+                   i + 1, cur_bt, node, g, h, f_val)
+        time.sleep(speed[0])
+        if node == goal:
+            break
 
-        if "IDS" in algo_name:
-            # IDS: draw every 50 nodes, no sleep
-            if i % 50 == 0:
-                draw_grid(screen, grid, shown, [], start, goal,
-                          algo_name, i + 1, backtracks)
-                pygame.event.pump()
-        else:
-            draw_grid(screen, grid, shown, [], start, goal,
-                      algo_name, i + 1, backtracks)
-            time.sleep(delay)
+    draw_astar(screen, grid, shown, path, start, goal,
+               nodes, backtracks, goal,
+               g_cost.get(goal, 0), 0, g_cost.get(goal, 0))
 
-    # Show final path
-    draw_grid(screen, grid, shown, path if path else [],
-              start, goal, algo_name, nodes, backtracks)
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# ALGORITHM 1: BFS
-# ──────────────────────────────────────────────────────────────────────────────
-def bfs(screen, grid, start, goal):
-    """BFS: compute first (accurate time), then animate."""
-    path, nodes, backtracks, elapsed, visited = pure_bfs(grid, start, goal)
-    animate(screen, grid, visited, path, start, goal,
-            "BFS  (Queue - FIFO)", nodes, backtracks, BFS_DELAY)
-    return {"nodes": nodes, "cost": len(path)-1 if path else 0,
-            "time": elapsed, "found": path is not None,
-            "path": path or [], "backtracks": backtracks, "visited": visited}
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# ALGORITHM 2: DFS
-# ──────────────────────────────────────────────────────────────────────────────
-def dfs(screen, grid, start, goal):
-    """DFS: compute first (accurate time), then animate."""
-    path, nodes, backtracks, elapsed, visited = pure_dfs(grid, start, goal)
-    animate(screen, grid, visited, path, start, goal,
-            "DFS  (Stack - LIFO)", nodes, backtracks, DFS_DELAY)
-    return {"nodes": nodes, "cost": len(path)-1 if path else 0,
-            "time": elapsed, "found": path is not None,
-            "path": path or [], "backtracks": backtracks, "visited": visited}
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# ALGORITHM 3: IDS
-# ──────────────────────────────────────────────────────────────────────────────
-def ids(screen, grid, start, goal):
-    """IDS: compute first (accurate time), then animate."""
-    path, nodes, backtracks, elapsed, visited = pure_ids(grid, start, goal)
-    animate(screen, grid, visited, path, start, goal,
-            "IDS  (Iterative Deepening)", nodes, backtracks, IDS_DELAY)
-    return {"nodes": nodes, "cost": len(path)-1 if path else 0,
-            "time": elapsed, "found": path is not None,
-            "path": path or [], "backtracks": backtracks, "visited": visited}
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# ALGORITHM 4: A*
-# ──────────────────────────────────────────────────────────────────────────────
-def manhattan(a, b):
-    return abs(a[0] - b[0]) + abs(a[1] - b[1])
-
-
-def astar(screen, grid, start, goal):
-    """A*: compute first (accurate time), then animate."""
-    path, nodes, backtracks, elapsed, visited = pure_astar(grid, start, goal)
-    animate(screen, grid, visited, path, start, goal,
-            "A*  (Priority Queue + Manhattan)", nodes, backtracks, ASTAR_DELAY)
-    return {"nodes": nodes, "cost": len(path)-1 if path else 0,
-            "time": elapsed, "found": path is not None,
-            "path": path or [], "backtracks": backtracks, "visited": visited}
+    return {"nodes": nodes, "cost": len(path) - 1 if path else 0,
+            "time": algo_time, "found": bool(path),
+            "path": path, "backtracks": backtracks, "visited": shown}
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -532,7 +608,6 @@ def show_table_on_screen(screen, results):
 
     footer = font_small.render("Press any key or close window to exit.", True, GRAY)
     screen.blit(footer, (WIDTH // 2 - footer.get_width() // 2, HEIGHT - 25))
-
     pygame.display.flip()
 
     waiting = True
@@ -559,8 +634,7 @@ def show_bar_chart(screen, results):
 
     algos      = list(results.keys())
     bar_colors = [BLUE, GREEN, RED, YELLOW]
-
-    metrics = [
+    metrics    = [
         ("Nodes Explored", [results[a]["nodes"]      for a in algos]),
         ("Backtracks",     [results[a]["backtracks"]  for a in algos]),
         ("Time (ms)",      [results[a]["time"] * 1000 for a in algos]),
@@ -586,8 +660,7 @@ def show_bar_chart(screen, results):
         lbl = font_label.render(metric_name, True, YELLOW)
         screen.blit(lbl, (sec_x + section_w // 2 - lbl.get_width() // 2, chart_top - 20))
 
-        for bi, (algo, raw_val, lv, color) in enumerate(
-                zip(algos, values, log_vals, bar_colors)):
+        for bi, (algo, raw_val, lv, color) in enumerate(zip(algos, values, log_vals, bar_colors)):
             bar_h = int((lv / max_log) * (chart_h * 0.80))
             bar_h = max(bar_h, 6)
             bx = start_x + bi * (bar_w + bar_gap)
@@ -622,7 +695,6 @@ def show_bar_chart(screen, results):
 
     footer = font_small.render("Press R = New Maze & Restart  |  Any other key = Exit", True, YELLOW)
     screen.blit(footer, (WIDTH // 2 - footer.get_width() // 2, HEIGHT - 14))
-
     pygame.display.flip()
 
     waiting = True
@@ -642,9 +714,10 @@ def show_bar_chart(screen, results):
 # MAIN
 # ──────────────────────────────────────────────────────────────────────────────
 def run_all(screen):
-    """Generate maze and run all 4 algorithms."""
-    paused[0] = False   # Reset pause on each run
-    random.seed(25)     # Reset seed so maze is always the same every run
+    random.seed(25)        # Reset seed — same maze every run
+    speed[0]     = 0.03
+    IDS_speed[0] = 0.001
+    paused[0]    = False   # Reset pause state
 
     grid  = generate_maze(ROWS, COLS)
     start = (1, 1)
@@ -661,32 +734,48 @@ def run_all(screen):
     print(f"  Goal State    : {goal}")
     print("  State Space   : All open cells in the grid")
     print("=" * 60)
-    print("  SPACE = Pause / Resume while algorithm is running")
-    print("  SPACE = Continue to next algorithm after it finishes")
-    print("  R     = Restart with new maze at the end")
+    print("  UP/DOWN arrows = change speed while running")
+    print("  SPACE = continue after each algorithm")
+    print("  R = restart with same maze at the end")
     print("=" * 60 + "\n")
 
     results = {}
 
-    print("Running BFS...")
-    results["BFS"] = bfs(screen, grid, start, goal)
-    pause_screen(screen, grid, results["BFS"]["visited"],
-                 results["BFS"]["path"], start, goal, "BFS", results["BFS"])
+    # ── BFS — restart loop ────────────────────────────────────────────────
+    while True:
+        print("Running BFS...")
+        results["BFS"] = bfs(screen, grid, start, goal)
+        restart = pause_screen(screen, grid, results["BFS"]["visited"],
+                               results["BFS"]["path"], start, goal, "BFS", results["BFS"])
+        if not restart:
+            break
 
-    print("Running DFS...")
-    results["DFS"] = dfs(screen, grid, start, goal)
-    pause_screen(screen, grid, results["DFS"]["visited"],
-                 results["DFS"]["path"], start, goal, "DFS", results["DFS"])
+    # ── DFS — restart loop ────────────────────────────────────────────────
+    while True:
+        print("Running DFS...")
+        results["DFS"] = dfs(screen, grid, start, goal)
+        restart = pause_screen(screen, grid, results["DFS"]["visited"],
+                               results["DFS"]["path"], start, goal, "DFS", results["DFS"])
+        if not restart:
+            break
 
-    print("Running IDS...")
-    results["IDS"] = ids(screen, grid, start, goal)
-    pause_screen(screen, grid, results["IDS"]["visited"],
-                 results["IDS"]["path"], start, goal, "IDS", results["IDS"])
+    # ── IDS — restart loop ────────────────────────────────────────────────
+    while True:
+        print("Running IDS...")
+        results["IDS"] = ids(screen, grid, start, goal)
+        restart = pause_screen(screen, grid, results["IDS"]["visited"],
+                               results["IDS"]["path"], start, goal, "IDS", results["IDS"])
+        if not restart:
+            break
 
-    print("Running A*...")
-    results["A*"] = astar(screen, grid, start, goal)
-    pause_screen(screen, grid, results["A*"]["visited"],
-                 results["A*"]["path"], start, goal, "A*", results["A*"])
+    # ── A* — restart loop ─────────────────────────────────────────────────
+    while True:
+        print("Running A*...")
+        results["A*"] = astar(screen, grid, start, goal)
+        restart = pause_screen(screen, grid, results["A*"]["visited"],
+                               results["A*"]["path"], start, goal, "A*", results["A*"])
+        if not restart:
+            break
 
     print_comparison_table(results)
     show_table_on_screen(screen, results)
